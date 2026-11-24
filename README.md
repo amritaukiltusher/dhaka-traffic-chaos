@@ -92,3 +92,7 @@ Every moving vehicle keeps a safe gap to the one ahead (no more driving through 
 ## Max graphics (High quality)
 
 HDR pipeline with 4x MSAA, bloom, ACES filmic tone mapping, 2048px soft shadows, up to 2x pixel ratio and an environment-lit glossy auto body. Low quality keeps the plain renderer for slower phones. The Angry Bus chaser was removed from the game.
+
+## Phone controls
+
+On touch devices: tilt the phone left/right to steer (DeviceOrientation; iOS asks for motion permission on the first tap of "Start"), the on-screen left/right pads hide while tilt is active; double-tap the scene for a 3-second boost (double-tap again to cancel). The 📱 toolbar button switches tilt steering off (pads return). Desktop is unchanged.

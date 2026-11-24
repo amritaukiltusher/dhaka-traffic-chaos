@@ -60,7 +60,8 @@ function BombLabel() {
   return <span>{t('stage.bomb')}</span>;
 }
 
-export default function TouchControls({ input, onBomb }: { input: InputManager; onBomb: () => void }) {
+export default function TouchControls({ input, onBomb, tilt }: { input: InputManager; onBomb: () => void; tilt: boolean }) {
+  const { t } = useLang();
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <div className="pointer-events-auto flex flex-col items-start gap-2">
@@ -77,10 +78,16 @@ export default function TouchControls({ input, onBomb }: { input: InputManager; 
           <span aria-hidden="true">💣</span>
           <BombLabel />
         </button>
-        <div className="flex gap-2">
-        <Pad action="left" input={input} label="ctl.left" glyph="◀" className="h-[4.5rem] w-[4.5rem]" />
-        <Pad action="right" input={input} label="ctl.right" glyph="▶" className="h-[4.5rem] w-[4.5rem]" />
-        </div>
+        {tilt ? (
+          <p className="rounded-xl bg-black/55 px-3 py-2 text-xs font-semibold text-white" aria-live="polite">
+            📱 {t('ctl.tiltHint')}
+          </p>
+        ) : (
+          <div className="flex gap-2">
+            <Pad action="left" input={input} label="ctl.left" glyph="◀" className="h-[4.5rem] w-[4.5rem]" />
+            <Pad action="right" input={input} label="ctl.right" glyph="▶" className="h-[4.5rem] w-[4.5rem]" />
+          </div>
+        )}
       </div>
       <div className="pointer-events-auto flex flex-col items-end gap-3">
         <div className="flex gap-2">

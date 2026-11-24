@@ -656,7 +656,7 @@ export class DriveGame {
   private lampMats: { red: THREE.MeshBasicMaterial; yellow: THREE.MeshBasicMaterial; green: THREE.MeshBasicMaterial };
 
   private ents: Entity[] = [];
-  private aiInput: InputState = { left: false, right: false, accel: false, brake: false, boost: false, horn: false, special: false };
+  private aiInput: InputState = { left: false, right: false, accel: false, brake: false, boost: false, horn: false, special: false, axis: 0 };
   private prev = { horn: false, special: false, boost: false };
 
   mode: EngineMode = 'demo';
@@ -1695,7 +1695,7 @@ export class DriveGame {
     this.speed = clamp(this.speed, 4, max + 2);
 
     /* ---- steering */
-    const steer = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    const steer = inp.axis ? inp.axis : (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
     const target = steer * (7 + this.speed * 0.12);
     this.vx += (target - this.vx) * Math.min(1, (wet ? 6 : 9) * dt); // slippery in the rain
     this.px += this.vx * dt;

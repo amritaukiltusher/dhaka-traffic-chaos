@@ -134,6 +134,7 @@ export default function GameStage({ startSignal }: { startSignal: number }) {
       setPhase('paused');
     } else if (phaseRef.current === 'paused') {
       e.resume();
+      input.calibrateTilt();
       setPhase('playing');
     } else if (expandedRef.current) {
       setExpanded(false); // Escape also leaves the expanded view when not playing
@@ -144,9 +145,19 @@ export default function GameStage({ startSignal }: { startSignal: number }) {
     patchPrefs({ sound: !prefsStore.get().sound });
   }, []);
 
+  const [tiltActive, setTiltActive] = useState(false);
+  const lastTap = useRef({ t: 0, x: 0, y: 0 });
+
   const startGame = useCallback(() => {
     const e = engineRef.current;
     if (!e) return;
+    // phone tilt steering: the permission prompt (iOS) must come straight from this tap
+    if (isTouch && prefsStore.get().tilt) {
+      void input.enableTilt().then((ok) => setTiltActive(ok));
+    } else {
+      input.disableTilt();
+      setTiltActive(false);
+    }
     audio.unlock();
     audio.setEnabled(prefsStore.get().sound);
     const name = sanitizeNickname(nickRef.current);
@@ -365,6 +376,17 @@ export default function GameStage({ startSignal }: { startSignal: number }) {
         expanded ? 'fixed inset-0 z-[70] h-[100dvh] w-screen' : 'relative aspect-[4/5] w-full rounded-2xl sm:aspect-[16/10]'
       }`}
       style={{ touchAction: playing ? 'none' : 'auto', overscrollBehavior: 'contain' }}
+      onPointerDown={(ev) => {
+        // double-tap anywhere on the scene (phones only) = a burst of boost
+        if (!isTouch || phaseRef.current !== 'playing' || ev.pointerType !== 'touch') return;
+        if ((ev.target as HTMLElement).closest('button')) return;
+        const now = performance.now();
+        const lt = lastTap.current;
+        if (now - lt.t < 350 && Math.hypot(ev.clientX - lt.x, ev.clientY - lt.y) < 70) {
+          input.toggleTapBoost();
+          lastTap.current = { t: 0, x: 0, y: 0 };
+        } else lastTap.current = { t: now, x: ev.clientX, y: ev.clientY };
+      }}
     >
       <div className="absolute inset-0">
         <canvas ref={canvasRef} className="block h-full w-full" role="img" aria-label={t('stage.preview')} />
@@ -413,6 +435,23 @@ export default function GameStage({ startSignal }: { startSignal: number }) {
           <IconButton label={prefs.sound ? t('stage.soundOn') : t('stage.soundOff')} onClick={toggleSound} pressed={prefs.sound}>
             {prefs.sound ? '🔊' : '🔇'}
           </IconButton>
+          {isTouch && (
+            <IconButton
+              label={t('stage.tilt')}
+              pressed={prefs.tilt}
+              onClick={() => {
+                const on = !prefs.tilt;
+                patchPrefs({ tilt: on });
+                if (on) void input.enableTilt().then((ok) => setTiltActive(ok));
+                else {
+                  input.disableTilt();
+                  setTiltActive(false);
+                }
+              }}
+            >
+              📱
+            </IconButton>
+          )}
           <IconButton
             label={t('stage.music')}
             pressed={prefs.music}
@@ -475,7 +514,7 @@ export default function GameStage({ startSignal }: { startSignal: number }) {
         </div>
       )}
 
-      {playing && isTouch && <TouchControls input={input} onBomb={() => soundBomb(false)} />}
+      {playing && isTouch && <TouchControls input={input} tilt={tiltActive && prefs.tilt} onBomb={() => soundBomb(false)} />}
 
       {/* main menu */}
       {phase === 'menu' && (

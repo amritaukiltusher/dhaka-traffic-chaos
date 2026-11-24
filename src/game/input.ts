@@ -6,9 +6,11 @@ export interface InputState {
   boost: boolean;
   horn: boolean;
   special: boolean;
+  /** analog steering from phone tilt, -1 (left) .. 1 (right); 0 when unused */
+  axis: number;
 }
 
-export type Action = keyof InputState;
+export type Action = 'left' | 'right' | 'accel' | 'brake' | 'boost' | 'horn' | 'special';
 
 export interface InputHandlers {
   onPause: () => void;
@@ -50,7 +52,7 @@ function isTypingTarget(t: EventTarget | null): boolean {
  * `state` is mutated in place so the game loop can hold a stable reference.
  */
 export class InputManager {
-  readonly state: InputState = { left: false, right: false, accel: false, brake: false, boost: false, horn: false, special: false };
+  readonly state: InputState = { left: false, right: false, accel: false, brake: false, boost: false, horn: false, special: false, axis: 0 };
 
   /** while true, game keys are captured (preventDefault) so the page does not scroll */
   captureKeys = false;
@@ -62,6 +64,10 @@ export class InputManager {
   private pad: Record<Action, boolean> = { left: false, right: false, accel: false, brake: false, boost: false, horn: false, special: false };
   private padRaf = 0;
   private padPrev = { pause: false, bomb: false };
+  private tiltOn = false;
+  private tiltZero: number | null = null;
+  private tapBoost = false;
+  private tapTimer = 0;
 
   constructor(handlers: InputHandlers) {
     this.handlers = handlers;
@@ -82,11 +88,70 @@ export class InputManager {
 
   private recompute() {
     for (const a of ACTIONS) this.state[a] = this.keys[a].size > 0 || this.touches[a].size > 0 || this.pad[a];
+    if (this.tapBoost) this.state.boost = true;
+  }
+
+  /* ---- phone tilt steering (DeviceOrientation). iOS needs a permission prompt from a user gesture. */
+  async enableTilt(): Promise<boolean> {
+    const D = (window as unknown as { DeviceOrientationEvent?: { requestPermission?: () => Promise<string> } }).DeviceOrientationEvent;
+    if (!D) return false;
+    if (typeof D.requestPermission === 'function') {
+      try {
+        if ((await D.requestPermission()) !== 'granted') return false;
+      } catch {
+        return false;
+      }
+    }
+    if (!this.tiltOn) {
+      window.addEventListener('deviceorientation', this.onOrient);
+      this.tiltOn = true;
+    }
+    this.tiltZero = null; // the next reading becomes "straight ahead"
+    return true;
+  }
+
+  disableTilt() {
+    if (this.tiltOn) window.removeEventListener('deviceorientation', this.onOrient);
+    this.tiltOn = false;
+    this.state.axis = 0;
+  }
+
+  /** treat the phone's current pose as "straight ahead" */
+  calibrateTilt() {
+    this.tiltZero = null;
+  }
+
+  private onOrient = (e: DeviceOrientationEvent) => {
+    if (e.gamma == null || e.beta == null) return;
+    const raw = (screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0) as number;
+    const ang = ((raw % 360) + 360) % 360;
+    const v = ang === 90 ? e.beta : ang === 270 ? -e.beta : ang === 180 ? -e.gamma : e.gamma;
+    if (this.tiltZero === null) this.tiltZero = v;
+    const d = v - this.tiltZero;
+    const dead = 3;
+    const full = 20;
+    this.state.axis = Math.abs(d) < dead ? 0 : Math.sign(d) * Math.min(1, (Math.abs(d) - dead) / (full - dead));
+  };
+
+  /** double-tap boost: a timed burst, tapping twice again while it is running cancels it */
+  toggleTapBoost(ms = 3000) {
+    window.clearTimeout(this.tapTimer);
+    this.tapBoost = !this.tapBoost;
+    if (this.tapBoost) this.tapTimer = window.setTimeout(() => this.setTapBoost(false), ms);
+    this.recompute();
+    return this.tapBoost;
+  }
+
+  private setTapBoost(on: boolean) {
+    this.tapBoost = on;
+    this.recompute();
   }
 
   releaseAll() {
     this.keys = this.emptySets();
     this.touches = this.emptyNumSets();
+    window.clearTimeout(this.tapTimer);
+    this.tapBoost = false;
     this.recompute();
   }
 

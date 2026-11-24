@@ -10,6 +10,7 @@ export interface Prefs {
   lang: Lang;
   sound: boolean;
   music: boolean;
+  tilt: boolean;
   quality: Quality;
   nickname: string;
   difficulty: Difficulty;
@@ -21,6 +22,7 @@ export const DEFAULT_PREFS: Prefs = {
   lang: 'bn',
   sound: true,
   music: false,
+  tilt: true,
   quality: isCoarse ? 'low' : 'high',
   nickname: '',
   difficulty: 'normal'
@@ -39,6 +41,7 @@ export const prefsStore = createPersistedStore<Prefs>('dtc:prefs', DEFAULT_PREFS
     lang: r.lang === 'en' ? 'en' : 'bn',
     sound: typeof r.sound === 'boolean' ? r.sound : DEFAULT_PREFS.sound,
     music: typeof r.music === 'boolean' ? r.music : DEFAULT_PREFS.music,
+    tilt: typeof r.tilt === 'boolean' ? r.tilt : DEFAULT_PREFS.tilt,
     quality: r.quality === 'low' || r.quality === 'high' ? r.quality : DEFAULT_PREFS.quality,
     nickname: typeof r.nickname === 'string' ? sanitizeNickname(r.nickname) : '',
     difficulty: r.difficulty === 'easy' || r.difficulty === 'hard' ? r.difficulty : 'normal'
