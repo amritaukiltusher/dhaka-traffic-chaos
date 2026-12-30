@@ -223,6 +223,18 @@ class Factory {
     if (!m) this.mats.set(k, (m = new THREE.MeshLambertMaterial({ color })));
     return m;
   }
+  /** self-lit material brighter than white (HDR): only these cross the bloom threshold */
+  emit(color: number, k: number) {
+    const key = `e${color}x${k}`;
+    let m = this.mats.get(key);
+    if (!m) {
+      const mm = new THREE.MeshBasicMaterial({ color });
+      mm.color.multiplyScalar(k);
+      this.mats.set(key, (m = mm));
+    }
+    return m;
+  }
+
   basic(color: number) {
     const k = `u${color}`;
     let m = this.mats.get(k);
@@ -338,8 +350,8 @@ class Factory {
   }
 
   private tailLights(grp: THREE.Object3D, halfW: number, y: number, z: number) {
-    this.add(grp, this.g(0.22, 0.12, 0.05), this.basic(0xff2b2b), -halfW, y, z);
-    this.add(grp, this.g(0.22, 0.12, 0.05), this.basic(0xff2b2b), halfW, y, z);
+    this.add(grp, this.g(0.22, 0.12, 0.05), this.emit(0xff2b2b, 3.2), -halfW, y, z);
+    this.add(grp, this.g(0.22, 0.12, 0.05), this.emit(0xff2b2b, 3.2), halfW, y, z);
     for (const sx of [-halfW, halfW]) {
       const gl = this.glow(0xff2b2b, 1.1);
       gl.position.set(sx, y, z + 0.1);
@@ -435,9 +447,9 @@ class Factory {
     this.add(grp, this.plane(1.26, 0.9), L.canopy, 0, 1.5, 1.27);
     // number plate under the flap
     this.add(grp, this.plane(0.5, 0.14), L.plate, 0, 0.7, 1.27);
-    this.add(grp, this.sph(0.13), this.basic(0xfff2b0), 0, 0.95, -1.42);
+    this.add(grp, this.sph(0.13), this.emit(0xfff2b0, 4), 0, 0.95, -1.42);
     this.tailLights(grp, 0.5, 0.78, 1.27);
-    for (const x of [-0.66, 0.66]) this.add(grp, this.g(0.04, 0.22, 0.55), this.basic(0xff9a1a), x, 0.65, 0.1);
+    for (const x of [-0.66, 0.66]) this.add(grp, this.g(0.04, 0.22, 0.55), this.emit(0xff9a1a, 2.5), x, 0.65, 0.1);
     const f = this.wheel(0.3, 0.18);
     f.position.set(0, 0.3, -0.95);
     grp.add(f);
@@ -500,7 +512,7 @@ class Factory {
     this.add(grp, this.g(0.35, 0.5, 1.5), this.lam(0x1b1c20), 0, 0.5, 0);
     this.add(grp, this.g(0.38, 0.6, 0.32), this.lam(pick([0xd04040, 0x3a6ed0, 0xe0a020, 0x40a060])), 0, 1.05, 0.1);
     this.add(grp, this.sph(0.19), this.lam(0x222222), 0, 1.5, 0.1);
-    this.add(grp, this.g(0.2, 0.1, 0.05), this.basic(0xff2b2b), 0, 0.7, 0.78);
+    this.add(grp, this.g(0.2, 0.1, 0.05), this.emit(0xff2b2b, 3.2), 0, 0.7, 0.78);
     const wheels = this.wheelSet(grp, 0.34, 0.12, [0], [-0.6, 0.6]);
     return { grp, hw: 0.4, hl: 0.8, wheels, wheelR: 0.34 };
   }
@@ -513,7 +525,7 @@ class Factory {
     for (const x of [-0.42, 0.42]) this.add(grp, this.g(0.05, 0.85, 0.05), this.lam(0x222222), x, 1.1, 0.7);
     this.add(grp, this.g(0.3, 0.5, 0.25), this.lam(0x55708a), 0, 1.2, -0.55);
     this.add(grp, this.sph(0.15), this.lam(0xd8a77a), 0, 1.6, -0.55);
-    this.add(grp, this.g(0.18, 0.1, 0.05), this.basic(0xff2b2b), 0, 0.8, 1.02);
+    this.add(grp, this.g(0.18, 0.1, 0.05), this.emit(0xff2b2b, 3.2), 0, 0.8, 1.02);
     const wheels = this.wheelSet(grp, 0.36, 0.08, [-0.45, 0.45], [0.5]).concat(this.wheelSet(grp, 0.36, 0.08, [0], [-0.8]));
     return { grp, hw: 0.55, hl: 1.2, wheels, wheelR: 0.36, limbs: [grp.children[4], grp.children[5]] };
   }
@@ -522,7 +534,7 @@ class Factory {
     const grp = new THREE.Group();
     for (let i = -1; i <= 1; i++) this.add(grp, this.g(0.8, 0.5, 0.25), this.lam(i === 0 ? 0xf5f5f5 : 0xe03030), i * 0.8, 0.85, 0);
     for (const x of [-1, 1]) this.add(grp, this.g(0.08, 0.85, 0.08), this.lam(0x30343c), x, 0.42, 0);
-    this.add(grp, this.sph(0.1), this.basic(0xffa500), 0, 1.2, 0);
+    this.add(grp, this.sph(0.1), this.emit(0xffa500, 3), 0, 1.2, 0);
     return { grp, hw: 1.25, hl: 0.35 };
   }
 
@@ -570,8 +582,8 @@ class Factory {
     const grp = new THREE.Group();
     const core = new THREE.Group();
     this.add(core, this.sph(0.5, 10, 8), this.glass(0x2f8cff, 0.85), 0, 0, 0);
-    this.add(core, this.g(0.16, 0.7, 0.16), this.basic(0xcfeaff), 0, 0, 0);
-    this.add(core, this.g(0.5, 0.14, 0.14), this.basic(0xcfeaff), 0, 0.12, 0);
+    this.add(core, this.g(0.16, 0.7, 0.16), this.emit(0xcfeaff, 3.5), 0, 0, 0);
+    this.add(core, this.g(0.5, 0.14, 0.14), this.emit(0xcfeaff, 3.5), 0, 0.12, 0);
     core.position.y = 1.2;
     grp.add(core);
     this.add(grp, this.cyl(0.8, 0.8, 0.02, 20), this.glass(0x38c8ff, 0.35), 0, 0.03, 0);
@@ -582,9 +594,9 @@ class Factory {
   coin() {
     const grp = new THREE.Group();
     const core = new THREE.Group();
-    const disc = this.add(core, this.cyl(0.42, 0.42, 0.1, 18), this.basic(0xffc21a), 0, 0, 0);
+    const disc = this.add(core, this.cyl(0.42, 0.42, 0.1, 18), this.emit(0xffc21a, 2.2), 0, 0, 0);
     disc.rotation.x = Math.PI / 2;
-    const ring = this.add(core, this.cyl(0.3, 0.3, 0.12, 18), this.basic(0xffe58a), 0, 0, 0);
+    const ring = this.add(core, this.cyl(0.3, 0.3, 0.12, 18), this.emit(0xffe58a, 3), 0, 0, 0);
     ring.rotation.x = Math.PI / 2;
     core.position.y = 1.0;
     grp.add(core);
@@ -981,7 +993,8 @@ export class DriveGame {
       const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: 4 });
       const c = new EffectComposer(this.renderer, rt);
       c.addPass(new RenderPass(this.scene, this.camera));
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.5, 0.65, 0.88);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.8, 0.55, 1.5);
+      this.bloom.strength = this.weather === 'rain' ? 1.0 : this.weather === 'dusk' ? 0.55 : 0.85;
       c.addPass(this.bloom);
       c.addPass(new OutputPass());
       c.setSize(w, h);
@@ -1146,7 +1159,7 @@ export class DriveGame {
         t.needsUpdate = true;
         this.textures.push(t);
       }
-      return tints.map((tint) => this.f.keep(`b${fl}-${tint}-hi`, new THREE.MeshStandardMaterial({ color: tint, map: w, normalMap: n, normalScale: new THREE.Vector2(0.8, 0.8), roughnessMap: r, roughness: 1, metalness: 0.05, emissive: 0xffffff, emissiveMap: gl, emissiveIntensity: 0.85 })));
+      return tints.map((tint) => this.f.keep(`b${fl}-${tint}-hi`, new THREE.MeshStandardMaterial({ color: tint, map: w, normalMap: n, normalScale: new THREE.Vector2(0.8, 0.8), roughnessMap: r, roughness: 1, metalness: 0.05, emissive: 0xffffff, emissiveMap: gl, emissiveIntensity: 1.8 })));
     });
   }
 
@@ -1233,7 +1246,7 @@ export class DriveGame {
   }
 
   private addSky() {
-    const moon = new THREE.Mesh(new THREE.SphereGeometry(7, 20, 14), new THREE.MeshBasicMaterial({ color: 0xfff3c9, fog: false }));
+    const moon = new THREE.Mesh(new THREE.SphereGeometry(7, 20, 14), new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfff3c9).multiplyScalar(1.8), fog: false }));
     moon.position.set(-60, 70, -300);
     this.scene.add(moon);
     this.moon = moon;
@@ -1248,7 +1261,7 @@ export class DriveGame {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.6, sizeAttenuation: false, fog: false, transparent: true }));
+    this.stars = new THREE.Points(geo, new THREE.PointsMaterial({ color: new THREE.Color(2.5, 2.5, 2.5), size: 1.6, sizeAttenuation: false, fog: false, transparent: true }));
     this.scene.add(this.stars);
   }
 
@@ -1317,6 +1330,7 @@ export class DriveGame {
     this.sunLight.intensity = l.sunI;
     this.roadMat.color.setHex(l.road);
     this.applyWetness();
+    if (this.bloom) this.bloom.strength = w === 'rain' ? 1.0 : w === 'dusk' ? 0.55 : 0.85;
     this.moon.visible = w === 'night';
     this.stars.visible = w === 'night';
     this.rain.visible = w === 'rain';
@@ -1459,7 +1473,7 @@ export class DriveGame {
         const poleMat = f.lam(0x2b2e36);
         this.inst.add(f.cyl(0.08, 0.11, 6.4, 8), poleMat, grp, lg, s * 6.5, 3.2, 0);
         this.inst.add(f.g(1.8, 0.1, 0.1), poleMat, grp, lg, s * 5.6, 6.35, 0);
-        this.inst.add(f.sph(0.24, 8, 6), f.basic(0xffd699), grp, lg, s * 4.8, 6.2, 0);
+        this.inst.add(f.sph(0.24, 8, 6), f.emit(0xffd699, 4), grp, lg, s * 4.8, 6.2, 0);
         this.inst.add(f.plane(9, 9), poolMat, grp, lg, s * 3.2, 0.06, 0, { rx: -Math.PI / 2 });
         this.inst.add(f.plane(3.2, 3.2), haloMat, grp, lg, s * 4.8, 6.2, 0.05);
         grp.add(lg);
@@ -2373,6 +2387,9 @@ export class DriveGame {
     this.lampMats.green.color.setHex(p < 6 ? 0x2bff6a : 0x053a15);
     this.lampMats.yellow.color.setHex(p >= 6 && p < 7 ? 0xffd32a : 0x4a3a05);
     this.lampMats.red.color.setHex(p >= 7 ? 0xff2a2a : 0x3a0808);
+    if (p < 6) this.lampMats.green.color.multiplyScalar(3.5); // the lit lamp blooms
+    else if (p < 7) this.lampMats.yellow.color.multiplyScalar(3.5);
+    else this.lampMats.red.color.multiplyScalar(3.5);
 
     // pickups bob
     for (const e of this.ents) {

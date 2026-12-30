@@ -104,3 +104,7 @@ Repeated roadside props (lamp poles, arms, bulbs, light pools, halos, signal-gan
 ## PBR textures (High quality)
 
 Asphalt, footpath paving and building facades use physically based materials (albedo + normal + roughness maps) generated procedurally at start-up (`src/game/pbr.ts`, no image files): grainy cracked asphalt with tyre-polished lanes and puddle patches, sunk paving joints, recessed windows with glossy glass. Rain lowers roughness so puddles and the road mirror the lights. Built lazily and only on High quality; Low keeps the flat Lambert look.
+
+## Emissive bloom
+
+Self-lit things (street-lamp bulbs, tail/head lights, signal lamps, battery and coin pickups, moon, stars, sparks) use HDR colours brighter than white, and the bloom threshold sits above lit surfaces, so only emitters glow. Strength adapts to the weather (stronger in rain, softer at dusk). High quality only.

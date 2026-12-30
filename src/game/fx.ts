@@ -109,6 +109,7 @@ export class Fx {
     p.ground = opts.ground ?? true;
     p.alpha = opts.alpha ?? 0.6;
     p.mat.color.setHex(opts.color ?? 0xbfb6a6);
+    if (opts.additive) p.mat.color.multiplyScalar(2.2); // sparks overshoot white so they bloom
     p.mat.blending = opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending;
     p.sprite.position.set(opts.x, opts.y, opts.z);
     p.sprite.scale.setScalar(p.size);
