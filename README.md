@@ -96,3 +96,7 @@ HDR pipeline with 4x MSAA, bloom, ACES filmic tone mapping, 2048px soft shadows,
 ## Phone controls
 
 On touch devices: tilt the phone left/right to steer (DeviceOrientation; iOS asks for motion permission on the first tap of "Start"), the on-screen left/right pads hide while tilt is active; double-tap the scene for a 3-second boost (double-tap again to cancel). The 📱 toolbar button switches tilt steering off (pads return). Desktop is unchanged.
+
+## Procedural instancing
+
+Repeated roadside props (lamp poles, arms, bulbs, light pools, halos, signal-gantry bodies and lamps, sign posts and procedurally varied footpath trees) are drawn with GPU instancing: one InstancedMesh per geometry+material (`src/game/instancing.ts`). Props are re-positioned from their road segment every frame and hidden ones are skipped. Add `?noinst` to the URL to fall back to one mesh per prop (for comparison).

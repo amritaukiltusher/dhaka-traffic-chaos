@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Fx } from './fx';
+import { SegmentInstancer } from './instancing';
 import type { SoundEngine } from './audio';
 import type { Difficulty, Quality } from '../lib/storage';
 
@@ -296,6 +297,16 @@ class Factory {
     const sp = new THREE.Sprite(mat);
     sp.scale.setScalar(size);
     return sp;
+  }
+
+  /** additive glow as a plain material, so it can be used on instanced planes */
+  glowPlaneMat(color: number) {
+    this.glow(color, 1); // makes sure the shared texture exists
+    const key = `glowplane-${color}`;
+    return (
+      (this.mats.get(key) as THREE.MeshBasicMaterial | undefined) ??
+      this.keep(key, new THREE.MeshBasicMaterial({ map: this.glowTex, color, transparent: true, opacity: 0.7, depthWrite: false, blending: THREE.AdditiveBlending }))
+    );
   }
 
   private add(grp: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) {
@@ -633,6 +644,7 @@ interface Segment {
   gantry: THREE.Group;
   post: THREE.Group;
   postPlate: THREE.Mesh;
+  trees: { visible: boolean }[];
 }
 
 export class DriveGame {
@@ -695,6 +707,7 @@ export class DriveGame {
   private blob!: THREE.Mesh;
   private beam!: THREE.Mesh;
   private zone = 0;
+  private inst = new SegmentInstancer(typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('noinst'));
   private timeScale = 1;
   private lightState = 0; // 0 green, 1 yellow, 2 red (shared by every signal)
   private stopZ: number[] = [];
@@ -929,6 +942,7 @@ export class DriveGame {
     this.f.dispose();
     this.textures.forEach((t) => t.dispose());
     this.roadTex.dispose();
+    this.inst.dispose(this.scene);
     this.fx.dispose();
     this.composer?.dispose();
     this.envMap?.dispose();
@@ -1241,6 +1255,7 @@ export class DriveGame {
     const poolMat = this.f.keep('pool', new THREE.MeshBasicMaterial({ map: pool, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
 
     const f = this.f;
+    const haloMat = f.glowPlaneMat(0xffc98a);
     const awnColors = [0xd83a3a, 0x2f7fd0, 0xe8a020, 0x30a060, 0xb040c0];
     for (let i = 0; i < SEG_COUNT; i++) {
       const grp = new THREE.Group();
@@ -1270,50 +1285,51 @@ export class DriveGame {
       const lamps: THREE.Group[] = [];
       for (const s of [-1, 1]) {
         const lg = new THREE.Group();
-        const pole = new THREE.Mesh(f.cyl(0.08, 0.11, 6.4, 8), f.lam(0x2b2e36));
-        pole.position.set(s * 6.5, 3.2, 0);
-        const arm = new THREE.Mesh(f.g(1.8, 0.1, 0.1), f.lam(0x2b2e36));
-        arm.position.set(s * 5.6, 6.35, 0);
-        const bulb = new THREE.Mesh(f.sph(0.24, 8, 6), f.basic(0xffd699));
-        bulb.position.set(s * 4.8, 6.2, 0);
-        const poolMesh = new THREE.Mesh(f.plane(9, 9), poolMat);
-        poolMesh.rotation.x = -Math.PI / 2;
-        poolMesh.position.set(s * 3.2, 0.06, 0);
-        const halo = f.glow(0xffc98a, 3.2);
-        halo.position.copy(bulb.position);
-        lg.add(pole, arm, bulb, poolMesh, halo);
+        // the group is only a visibility flag; the pieces are instanced (see instancing.ts)
+        const poleMat = f.lam(0x2b2e36);
+        this.inst.add(f.cyl(0.08, 0.11, 6.4, 8), poleMat, grp, lg, s * 6.5, 3.2, 0);
+        this.inst.add(f.g(1.8, 0.1, 0.1), poleMat, grp, lg, s * 5.6, 6.35, 0);
+        this.inst.add(f.sph(0.24, 8, 6), f.basic(0xffd699), grp, lg, s * 4.8, 6.2, 0);
+        this.inst.add(f.plane(9, 9), poolMat, grp, lg, s * 3.2, 0.06, 0, { rx: -Math.PI / 2 });
+        this.inst.add(f.plane(3.2, 3.2), haloMat, grp, lg, s * 4.8, 6.2, 0.05);
         grp.add(lg);
         lamps.push(lg);
       }
       // traffic-light gantry (purely decorative)
       const gantry = new THREE.Group();
-      const gp = new THREE.Mesh(f.cyl(0.14, 0.18, 6.8, 8), f.lam(0x30343c));
-      gp.position.set(-6.4, 3.4, 0);
-      const ga = new THREE.Mesh(f.g(11, 0.18, 0.18), f.lam(0x30343c));
-      ga.position.set(-0.9, 6.7, 0);
-      gantry.add(gp, ga);
+      const gMat = f.lam(0x30343c);
+      this.inst.add(f.cyl(0.14, 0.18, 6.8, 8), gMat, grp, gantry, -6.4, 3.4, 0);
+      this.inst.add(f.g(11, 0.18, 0.18), gMat, grp, gantry, -0.9, 6.7, 0);
       for (const x of [-3.4, 0.4, 3.8]) {
-        const box = new THREE.Mesh(f.g(0.5, 1.4, 0.4), f.lam(0x0e0f12));
-        box.position.set(x, 6.0, 0);
-        gantry.add(box);
+        this.inst.add(f.g(0.5, 1.4, 0.4), f.lam(0x0e0f12), grp, gantry, x, 6.0, 0);
         const mats = [this.lampMats.red, this.lampMats.yellow, this.lampMats.green];
-        mats.forEach((m, k) => {
-          const l = new THREE.Mesh(f.sph(0.15, 8, 6), m);
-          l.position.set(x, 6.4 - k * 0.4, 0.22);
-          gantry.add(l);
-        });
+        mats.forEach((m, k) => this.inst.add(f.sph(0.15, 8, 6), m, grp, gantry, x, 6.4 - k * 0.4, 0.22));
       }
       grp.add(gantry);
       // road sign post
       const post = new THREE.Group();
-      const sp = new THREE.Mesh(f.cyl(0.05, 0.05, 2.6, 6), f.lam(0x555a66));
-      sp.position.set(6.6, 1.3, 0);
+      this.inst.add(f.cyl(0.05, 0.05, 2.6, 6), f.lam(0x555a66), grp, post, 6.6, 1.3, 0);
       const plate = new THREE.Mesh(f.plane(1.5, 0.75), new THREE.MeshBasicMaterial({ map: this.plateTex[0] }));
       this.f.keep(`plate-${i}`, plate.material as THREE.Material);
       plate.position.set(6.6, 2.7, 0);
       plate.rotation.y = Math.PI / 2 + Math.PI; // faces the road
-      post.add(sp, plate);
+      post.add(plate);
       grp.add(post);
+      // footpath trees: procedurally varied (size, foliage tone) and instanced; shown or hidden per recycled segment
+      const trees: { visible: boolean }[] = [];
+      const trunkMat = f.lam(0x5a3d26);
+      const leafMats = [f.lam(0x2f7a3a), f.lam(0x3b8f45), f.lam(0x28683a)];
+      for (const s of [-1, 1])
+        for (const zz of [-8.5, 8.5]) {
+          const flag = { visible: true };
+          trees.push(flag);
+          const k = 0.85 + Math.random() * 0.5;
+          const x = s * (7.9 + Math.random() * 0.5);
+          const z = zz + (Math.random() - 0.5) * 2;
+          this.inst.add(f.cyl(0.11, 0.16, 2.4 * k, 6), trunkMat, grp, flag, x, 1.2 * k, z);
+          this.inst.add(f.sph(1.15, 8, 6), leafMats[Math.floor(Math.random() * 3)], grp, flag, x, 3.1 * k, z, { sx: k, sy: 0.9 * k, sz: k });
+          this.inst.add(f.sph(0.8, 8, 6), leafMats[Math.floor(Math.random() * 3)], grp, flag, x + 0.2, 3.9 * k, z - 0.15, { sx: k, sy: k, sz: k });
+        }
       // decorative pedestrians on the footpath
       for (const s of [-1, 1]) {
         if (Math.random() < 0.6) {
@@ -1327,10 +1343,11 @@ export class DriveGame {
 
       grp.position.z = 30 - i * SEG;
       this.scene.add(grp);
-      const seg: Segment = { grp, bl, br, awn, sign, lamps, gantry, post, postPlate: plate };
+      const seg: Segment = { grp, bl, br, awn, sign, lamps, gantry, post, postPlate: plate, trees };
       this.randomizeSegment(seg, i);
       this.segments.push(seg);
     }
+    this.inst.build(this.scene);
   }
 
   private bMats: THREE.MeshLambertMaterial[][] = [];
@@ -1357,6 +1374,7 @@ export class DriveGame {
     const lampSide = idx % 2;
     seg.lamps.forEach((l, k) => (l.visible = k === lampSide));
     seg.gantry.visible = Math.random() < 0.2;
+    seg.trees.forEach((t) => (t.visible = Math.random() < 0.55));
     seg.post.visible = Math.random() < 0.35;
     (seg.postPlate.material as THREE.MeshBasicMaterial).map = pick(this.plateTex);
     (seg.postPlate.material as THREE.MeshBasicMaterial).needsUpdate = true;
@@ -1819,6 +1837,7 @@ export class DriveGame {
     }
 
     /* ---- scenery */
+    this.inst.update();
     this.stopZ.length = 0;
     for (const seg of this.segments) {
       if (seg.gantry.visible) this.stopZ.push(seg.grp.position.z);
