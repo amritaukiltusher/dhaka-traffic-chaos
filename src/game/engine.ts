@@ -7,6 +7,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { Fx } from './fx';
 import { SegmentInstancer } from './instancing';
+import { blur, grayCanvas, normalCanvas, rng, tileNoise } from './pbr';
 import type { SoundEngine } from './audio';
 import type { Difficulty, Quality } from '../lib/storage';
 
@@ -707,6 +708,17 @@ export class DriveGame {
   private blob!: THREE.Mesh;
   private beam!: THREE.Mesh;
   private zone = 0;
+  // PBR surfaces (high quality only; built lazily so phones on low quality never pay for them)
+  private pbrOn = false;
+  private roadMesh!: THREE.Mesh;
+  private roadMatHi: THREE.MeshStandardMaterial | null = null;
+  private walkMeshes: THREE.Mesh[] = [];
+  private walkMatLo!: THREE.Material;
+  private walkMatHi: THREE.MeshStandardMaterial | null = null;
+  private bMatsHi: THREE.MeshStandardMaterial[][] | null = null;
+  private wallBase!: THREE.Texture;
+  private glowBase!: THREE.Texture;
+  private scrollTex: { tex: THREE.Texture; metres: number }[] = [];
   private inst = new SegmentInstancer(typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('noinst'));
   private timeScale = 1;
   private lightState = 0; // 0 green, 1 yellow, 2 red (shared by every signal)
@@ -790,13 +802,17 @@ export class DriveGame {
     road.rotation.x = -Math.PI / 2;
     road.position.set(0, 0, -200);
     road.receiveShadow = true;
+    this.roadMesh = road;
     this.scene.add(road);
     this.f.keep('road', roadMat);
 
     // sidewalks + curb
     for (const s of [-1, 1]) {
-      const walk = new THREE.Mesh(this.f.g(4.6, 0.22, 520), this.f.lam(0x6c6a66));
+      this.walkMatLo ??= this.f.lam(0x6c6a66);
+      const walk = new THREE.Mesh(this.f.g(4.6, 0.22, 520), this.walkMatLo);
       walk.position.set(s * 8.3, 0.11, -200);
+      walk.receiveShadow = true;
+      this.walkMeshes.push(walk);
       this.scene.add(walk);
     }
 
@@ -1001,9 +1017,160 @@ export class DriveGame {
       });
     }
     this.sunLight.castShadow = hi;
+    this.applyPbr(hi);
     if (this.blob) this.blob.visible = !hi;
     if (this.fx) this.fx.enabled = true;
   }
+
+  private pbrTex(c: HTMLCanvasElement, srgb: boolean, rx: number, ry: number) {
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(rx, ry);
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    this.textures.push(t);
+    return t;
+  }
+
+  /** wet look: rain lowers roughness (puddles in the roughness map become mirror-like) */
+  private applyWetness() {
+    if (!this.roadMatHi) return;
+    const rain = this.weather === 'rain';
+    this.roadMatHi.color.setHex(WEATHER_LOOK[this.weather].road);
+    this.roadMatHi.roughness = rain ? 0.5 : 1;
+    this.roadMatHi.envMapIntensity = rain ? 1.1 : 0.3;
+    if (this.walkMatHi) {
+      this.walkMatHi.roughness = rain ? 0.6 : 1;
+      this.walkMatHi.envMapIntensity = rain ? 0.8 : 0.25;
+    }
+  }
+
+  /** builds asphalt, paving and facade PBR sets (albedo + normal + roughness) from procedural noise */
+  private buildPbr() {
+    const S = 512;
+    const roadRep = 520 / ROAD_W;
+    // asphalt: aggregate grain + a few hairline cracks; tyre-polished lanes, glossy paint, puddle patches
+    const grain = tileNoise(S, 7, [48, 96, 192], [0.5, 0.35, 0.15]);
+    const rand = rng(99);
+    const h = new Float32Array(grain);
+    for (let i = 0; i < 40; i++) {
+      let x = rand() * S;
+      let y = rand() * S;
+      let a = rand() * 6.28;
+      for (let k = 0; k < 60; k++) {
+        a += (rand() - 0.5) * 0.7;
+        x = (x + Math.cos(a) * 2 + S) % S;
+        y = (y + Math.sin(a) * 2 + S) % S;
+        h[Math.floor(y) * S + Math.floor(x)] -= 0.8;
+      }
+    }
+    const roadN = this.pbrTex(normalCanvas(blur(h, S, 1), S, 1.6), false, 1, roadRep);
+    const puddles = tileNoise(S, 21, [3, 6, 12], [0.55, 0.3, 0.15]);
+    const pxm = (m: number) => ((m + ROAD_W / 2) / ROAD_W) * S;
+    const lanePx = LANES.map((m) => [pxm(m - 0.9), pxm(m + 0.9)]);
+    const roadR = this.pbrTex(
+      grayCanvas(S, (x, y) => {
+        const e = (x0: number, x1: number) => x >= x0 && x <= x1;
+        const paint = e(pxm(-5.8), pxm(-5.8) + 5) || e(pxm(5.8) - 5, pxm(5.8)) || e(pxm(0) - 7, pxm(0) - 3) || e(pxm(0) + 3, pxm(0) + 7) || ((e(pxm(-3) - 2, pxm(-3) + 2) || e(pxm(3) - 2, pxm(3) + 2)) && y < S * 0.25);
+        if (paint) return 0.6;
+        let v = 0.9 - grain[y * S + x] * 0.08;
+        if (lanePx.some(([a, b]) => e(a, b))) v -= 0.1; // polished by tyres
+        const p = puddles[y * S + x];
+        if (p > 0.6) v = v + (0.4 - v) * Math.min(1, (p - 0.6) * 8); // low spots collect water
+        return v;
+      }),
+      false,
+      1,
+      roadRep
+    );
+    const mat = new THREE.MeshStandardMaterial({ map: this.roadTex, normalMap: roadN, normalScale: new THREE.Vector2(0.6, 0.6), roughnessMap: roadR, roughness: 1, metalness: 0 });
+    this.f.keep('road-hi', mat);
+    this.roadMatHi = mat;
+    this.scrollTex.push({ tex: roadN, metres: ROAD_W }, { tex: roadR, metres: ROAD_W });
+
+    // footpath paving: 4x4 slabs with sunk joints
+    const P = 256;
+    const slabH = tileNoise(P, 33, [16, 32], [0.6, 0.4]);
+    const joints = new Float32Array(P * P);
+    for (let y = 0; y < P; y++)
+      for (let x = 0; x < P; x++) joints[y * P + x] = x % 64 < 3 || y % 64 < 3 ? 0 : 1;
+    const jb = blur(joints, P, 1);
+    const ph = new Float32Array(P * P);
+    for (let i = 0; i < ph.length; i++) ph[i] = jb[i] * 0.8 + slabH[i] * 0.2;
+    const alb = document.createElement('canvas');
+    alb.width = alb.height = P;
+    const ag = alb.getContext('2d')!;
+    const pr = rng(5);
+    for (let r = 0; r < 4; r++)
+      for (let c = 0; c < 4; c++) {
+        const v = 96 + Math.floor(pr() * 36);
+        ag.fillStyle = `rgb(${v},${v - 2},${v - 6})`;
+        ag.fillRect(c * 64, r * 64, 64, 64);
+      }
+    ag.fillStyle = 'rgba(30,28,26,0.85)';
+    for (let i = 0; i < 4; i++) {
+      ag.fillRect(i * 64, 0, 3, P);
+      ag.fillRect(0, i * 64, P, 3);
+    }
+    const pave = this.pbrTex(alb, true, 1, 520 / 4.6);
+    const paveN = this.pbrTex(normalCanvas(ph, P, 2.5), false, 1, 520 / 4.6);
+    const paveR = this.pbrTex(grayCanvas(P, (x, y) => (x % 64 < 3 || y % 64 < 3 ? 0.97 : 0.82 - slabH[y * P + x] * 0.12)), false, 1, 520 / 4.6);
+    this.walkMatHi = new THREE.MeshStandardMaterial({ map: pave, normalMap: paveN, roughnessMap: paveR, roughness: 1, metalness: 0 });
+    this.f.keep('walk-hi', this.walkMatHi);
+    this.scrollTex.push({ tex: pave, metres: 4.6 }, { tex: paveN, metres: 4.6 }, { tex: paveR, metres: 4.6 });
+
+    // facades: concrete grain, recessed windows with sills, glossy glass
+    const W = 256;
+    const conc = tileNoise(W, 44, [32, 64], [0.6, 0.4]);
+    const win = new Float32Array(W * W);
+    const inWin = (x: number, y: number) => {
+      const cx = x % 64;
+      const cy = y % 64;
+      return cx >= 14 && cx < 50 && cy >= 12 && cy < 52;
+    };
+    for (let y = 0; y < W; y++)
+      for (let x = 0; x < W; x++) win[y * W + x] = inWin(x, y) ? 0 : y % 64 >= 60 ? 1.4 : 1;
+    const wb = blur(win, W, 2);
+    const wh = new Float32Array(W * W);
+    for (let i = 0; i < wh.length; i++) wh[i] = wb[i] * 0.85 + conc[i] * 0.15;
+    const wallN = normalCanvas(wh, W, 5);
+    const wallR = grayCanvas(W, (x, y) => (inWin(x, y) ? 0.14 : 0.9 - conc[y * W + x] * 0.12));
+    const floors = [4, 6, 8, 10];
+    const tints = [0xc8cfe0, 0xe0c8c0, 0xc4dccb, 0xe0d9b8, 0xd0c0e0];
+    this.bMatsHi = floors.map((fl) => {
+      const w = this.wallBase.clone();
+      const gl = this.glowBase.clone();
+      const n = this.pbrTex(wallN, false, 2, fl / 4);
+      const r = this.pbrTex(wallR, false, 2, fl / 4);
+      for (const t of [w, gl]) {
+        t.needsUpdate = true;
+        this.textures.push(t);
+      }
+      return tints.map((tint) => this.f.keep(`b${fl}-${tint}-hi`, new THREE.MeshStandardMaterial({ color: tint, map: w, normalMap: n, normalScale: new THREE.Vector2(0.8, 0.8), roughnessMap: r, roughness: 1, metalness: 0.05, emissive: 0xffffff, emissiveMap: gl, emissiveIntensity: 0.85 })));
+    });
+  }
+
+  /** swap flat Lambert surfaces for PBR ones on high quality (and back on low) */
+  private applyPbr(on: boolean) {
+    if (!this.roadMesh || !this.bMats.length || on === this.pbrOn) return;
+    if (on && !this.roadMatHi) {
+      try {
+        this.buildPbr();
+      } catch {
+        return; // keep the plain look if anything goes wrong
+      }
+    }
+    this.pbrOn = on;
+    this.roadMesh.material = on && this.roadMatHi ? this.roadMatHi : this.roadMat;
+    for (const w of this.walkMeshes) w.material = on && this.walkMatHi ? this.walkMatHi : this.walkMatLo;
+    this.scrollTex.forEach((s) => (s.tex.offset.y = this.roadTex.offset.y * (ROAD_W / s.metres)));
+    if (this.pbrLoBMats === null) this.pbrLoBMats = this.bMats;
+    this.bMats = on && this.bMatsHi ? (this.bMatsHi as unknown as THREE.MeshLambertMaterial[][]) : this.pbrLoBMats!;
+    for (const seg of this.segments)
+      for (const b of [seg.bl, seg.br]) b.material = this.bMats[b.userData.hv ?? 0][b.userData.ti ?? 0];
+    this.applyWetness();
+  }
+  private pbrLoBMats: THREE.MeshLambertMaterial[][] | null = null;
 
   private resize() {
     const host = this.canvas.parentElement ?? this.canvas;
@@ -1149,6 +1316,7 @@ export class DriveGame {
     this.sunLight.color.setHex(l.sun);
     this.sunLight.intensity = l.sunI;
     this.roadMat.color.setHex(l.road);
+    this.applyWetness();
     this.moon.visible = w === 'night';
     this.stars.visible = w === 'night';
     this.rain.visible = w === 'rain';
@@ -1210,6 +1378,8 @@ export class DriveGame {
       return tints.map((tint) => this.f.keep(`b${fl}-${tint}`, new THREE.MeshLambertMaterial({ color: tint, map: w, emissive: 0xffffff, emissiveMap: gl, emissiveIntensity: 0.85 })));
     });
     this.bMats = bMats;
+    this.wallBase = wall;
+    this.glowBase = glow;
     this.bHeights = floors.map((fl) => fl * 3.4);
 
     // shop signs and road-sign plates (Bengali text; fonts are awaited before the engine is created)
@@ -1360,7 +1530,10 @@ export class DriveGame {
     [seg.bl, seg.br].forEach((b, k) => {
       const hv = Math.floor(Math.random() * this.bHeights.length);
       const h = this.bHeights[hv];
-      b.material = pick(this.bMats[hv]);
+      const ti = Math.floor(Math.random() * this.bMats[hv].length);
+      b.userData.hv = hv;
+      b.userData.ti = ti;
+      b.material = this.bMats[hv][ti];
       b.scale.set(8 + Math.random() * 6, h, SEG - 0.4);
       b.position.set((k === 0 ? -1 : 1) * (10.5 + b.scale.x / 2), h / 2, 0);
     });
@@ -1725,6 +1898,7 @@ export class DriveGame {
 
     this.distance += this.speed * dt;
     this.roadTex.offset.y += (this.speed * dt) / ROAD_W;
+    for (const s of this.scrollTex) s.tex.offset.y += (this.speed * dt) / s.metres;
 
     /* ---- timers */
     this.shield = Math.max(0, this.shield - dt);

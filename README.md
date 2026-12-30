@@ -100,3 +100,7 @@ On touch devices: tilt the phone left/right to steer (DeviceOrientation; iOS ask
 ## Procedural instancing
 
 Repeated roadside props (lamp poles, arms, bulbs, light pools, halos, signal-gantry bodies and lamps, sign posts and procedurally varied footpath trees) are drawn with GPU instancing: one InstancedMesh per geometry+material (`src/game/instancing.ts`). Props are re-positioned from their road segment every frame and hidden ones are skipped. Add `?noinst` to the URL to fall back to one mesh per prop (for comparison).
+
+## PBR textures (High quality)
+
+Asphalt, footpath paving and building facades use physically based materials (albedo + normal + roughness maps) generated procedurally at start-up (`src/game/pbr.ts`, no image files): grainy cracked asphalt with tyre-polished lanes and puddle patches, sunk paving joints, recessed windows with glossy glass. Rain lowers roughness so puddles and the road mirror the lights. Built lazily and only on High quality; Low keeps the flat Lambert look.
